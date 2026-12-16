@@ -20,6 +20,9 @@ Clients call a single well-known endpoint instead of knowing each service's host
 The proxy resolves a locate key (for example `service_id`) to one or more backend instances and forwards the request with the same method, headers, query string, and body.
 Responses are streamed back to the caller.
 
+WebSocket clients can use the same `/~/…` URL pattern (for example `wss://discovery/~/instance_id/my-app-1/mytenant/pubsub`).
+The proxy tunnels frames to the discovered backend after a successful handshake.
+
 This microservice is tightly bound to the [ASAB DiscoveryService](https://github.com/TeskaLabs/asab/blob/master/asab/api/discovery.py), which implements the discovery and advertisement logic on top of ZooKeeper and resolves locate keys to backend URLs.
 
 

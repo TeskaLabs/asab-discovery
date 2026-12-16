@@ -2,9 +2,18 @@ import logging
 
 import aiohttp
 import aiohttp.web
+import aiohttp.client_exceptions
 
 import asab
 import asab.web.rest
+from asab.web.auth.utils import is_websocket_request
+
+from .ws import (
+	build_backend_ws_url,
+	filter_headers_for_backend_ws,
+	relay_websockets,
+	websocket_subprotocols_from_header,
+)
 
 #
 
@@ -136,6 +145,16 @@ class ProxyWebHandler:
 		{"event": "login", "user": "alice"}
 		```
 
+		Open a WebSocket to a backend path (browser or other clients):
+
+		```
+		wss://<discovery-host>/~/instance_id/my-service-1/mytenant/pubsub
+		```
+
+		The proxy completes the WebSocket handshake with the backend and relays
+		messages in both directions. Use `Sec-WebSocket-Protocol` when the
+		backend expects ASAB access-token authentication.
+
 		**Failover**
 
 		When multiple instances match the locate key, the proxy tries them in order.
@@ -244,6 +263,17 @@ class ProxyWebHandler:
 				status=404
 			)
 
+		urls_list = list(urls)
+		if is_websocket_request(request):
+			return await self._proxy_websocket(
+				request,
+				key=key,
+				value=value,
+				proxy_path=proxy_path,
+				tenant=tenant,
+				urls_list=urls_list,
+			)
+
 		# Extract request details
 		method = request.method
 		query_params = request.query_string
@@ -251,8 +281,6 @@ class ProxyWebHandler:
 
 		# Use streaming for the request body
 		body_stream = request.content.iter_any()
-
-		urls_list = list(urls)
 		attempted_urls = []
 		last_exception = None
 		for attempt_index, url in enumerate(urls_list, start=1):
@@ -332,6 +360,126 @@ class ProxyWebHandler:
 				"Discovery proxy could not reach any backend instance for the requested service. "
 				"Discovered instances exist but all connection attempts failed. "
 				"Verify backend host reachability, firewall rules, and that advertised web ports in ZooKeeper are correct.",
+				exc_info=(type(last_exception), last_exception, last_exception.__traceback__),
+				struct_data=_request_struct_data(
+					request,
+					locate_key=key,
+					locate_value=value,
+					proxy_path=proxy_path,
+					tenant=tenant,
+					attempted_urls=attempted_urls,
+					attempts_total=len(urls_list),
+					exception_type=last_exception.__class__.__name__,
+				),
+			)
+
+		return asab.web.rest.json_response(
+			request,
+			{
+				"result": "NOT-FOUND"
+			},
+			status=404
+		)
+
+
+	async def _proxy_websocket(self, request, *, key, value, proxy_path, tenant, urls_list):
+		query_params = request.query_string
+		protocols = websocket_subprotocols_from_header(
+			request.headers.get(aiohttp.hdrs.SEC_WEBSOCKET_PROTOCOL)
+		)
+		backend_headers = filter_headers_for_backend_ws(request.headers)
+
+		attempted_urls = []
+		last_exception = None
+
+		async with aiohttp.ClientSession() as session:
+			for attempt_index, http_base_url in enumerate(urls_list, start=1):
+				backend_ws_url = build_backend_ws_url(http_base_url, proxy_path, query_params)
+				url_for_log = _sanitize_url_for_log(backend_ws_url)
+				attempted_urls.append(url_for_log)
+
+				try:
+					backend_ws = await session.ws_connect(
+						backend_ws_url,
+						headers=backend_headers,
+						protocols=protocols,
+						proxy=None,
+					)
+				except aiohttp.client_exceptions.ClientConnectorError as e:
+					last_exception = e
+					L.debug(
+						"Discovery proxy could not open a WebSocket to a backend instance; trying the next discovered instance if available.",
+						struct_data=_request_struct_data(
+							request,
+							locate_key=key,
+							locate_value=value,
+							proxy_path=proxy_path,
+							tenant=tenant,
+							target_url=url_for_log,
+							backend_url=http_base_url,
+							attempt=attempt_index,
+							attempts_total=len(urls_list),
+							exception_type=e.__class__.__name__,
+							result="BACKEND-UNREACHABLE",
+						),
+					)
+					continue
+				except aiohttp.client_exceptions.WSServerHandshakeError as e:
+					L.debug(
+						"Discovery proxy WebSocket handshake with the backend was rejected.",
+						struct_data=_request_struct_data(
+							request,
+							locate_key=key,
+							locate_value=value,
+							proxy_path=proxy_path,
+							tenant=tenant,
+							target_url=url_for_log,
+							backend_url=http_base_url,
+							attempt=attempt_index,
+							attempts_total=len(urls_list),
+							backend_status=e.status,
+							result="BACKEND-WS-HANDSHAKE-FAILED",
+						),
+					)
+					return aiohttp.web.Response(status=e.status, text=e.message)
+
+				client_protocols = ()
+				if backend_ws.protocol is not None:
+					client_protocols = (backend_ws.protocol,)
+
+				ws_client = aiohttp.web.WebSocketResponse(protocols=client_protocols)
+				try:
+					await ws_client.prepare(request)
+				except Exception:
+					await backend_ws.close()
+					raise
+
+				try:
+					L.debug(
+						"Discovery proxy WebSocket tunnel established to a backend instance.",
+						struct_data=_request_struct_data(
+							request,
+							locate_key=key,
+							locate_value=value,
+							proxy_path=proxy_path,
+							tenant=tenant,
+							target_url=url_for_log,
+							backend_url=http_base_url,
+							attempt=attempt_index,
+							attempts_total=len(urls_list),
+							result="WS-TUNNEL",
+						),
+					)
+					await relay_websockets(ws_client, backend_ws)
+				finally:
+					if not backend_ws.closed:
+						await backend_ws.close()
+
+				return ws_client
+
+		if last_exception is not None:
+			L.error(
+				"Discovery proxy could not open a WebSocket to any backend instance for the requested service.",
 				exc_info=(type(last_exception), last_exception, last_exception.__traceback__),
 				struct_data=_request_struct_data(
 					request,

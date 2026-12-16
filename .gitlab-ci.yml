@@ -34,6 +34,7 @@ test py311:
     - apt-get update
     - pip install --upgrade pip
     - pip install asab
+    - cd "${CI_PROJECT_DIR}" && PYTHONPATH=. python3 -m unittest discover -s test -p 'test_*.py' -v
 
 
 test flake:

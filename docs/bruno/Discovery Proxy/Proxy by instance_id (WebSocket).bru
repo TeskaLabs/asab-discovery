@@ -1,0 +1,27 @@
+meta {
+  name: Proxy by instance_id (WebSocket)
+  type: ws
+  seq: 4
+}
+
+ws {
+  url: {{WS_BASE_URL}}/~/instance_id/{{INSTANCE_ID}}/{{TENANT}}/pubsub
+}
+
+docs {
+  Open a WebSocket through the discovery proxy to a specific instance.
+
+  In the browser:
+
+  ```javascript
+  const proto = "access_token_" + accessToken; // when the backend expects it
+  const ws = new WebSocket(
+    (location.protocol === "https:" ? "wss://" : "ws://") +
+    location.host +
+    "/~/instance_id/" + instanceId + "/" + tenant + "/pubsub",
+    [proto]
+  );
+  ```
+
+  Set WS_BASE_URL in the environment (e.g. ws://127.0.0.1:8897) for CLI tools.
+}
