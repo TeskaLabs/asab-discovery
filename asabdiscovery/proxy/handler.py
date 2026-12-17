@@ -6,11 +6,11 @@ import aiohttp.client_exceptions
 
 import asab
 import asab.web.rest
-from asab.web.auth.utils import is_websocket_request
 
 from .ws import (
 	build_backend_ws_url,
 	filter_headers_for_backend_ws,
+	is_websocket_request,
 	relay_websockets,
 	websocket_subprotocols_from_header,
 )

@@ -6,6 +6,25 @@ import aiohttp.web
 
 L = logging.getLogger(__name__)
 
+
+def is_websocket_request(request) -> bool:
+	"""
+	Return True when the request is a WebSocket upgrade (same rules as ASAB auth utils).
+	"""
+	if request.headers.get(aiohttp.hdrs.UPGRADE, "").casefold() != "websocket":
+		return False
+
+	connection_header = request.headers.get(aiohttp.hdrs.CONNECTION)
+	if not connection_header:
+		return False
+
+	for value in connection_header.casefold().split(","):
+		if value.strip() == "upgrade":
+			return True
+
+	return False
+
+
 # HTTP headers that must not be forwarded to the backend WebSocket handshake.
 _WS_SKIP_REQUEST_HEADERS = frozenset({
 	aiohttp.hdrs.HOST.casefold(),
