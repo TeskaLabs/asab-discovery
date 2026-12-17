@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## Unreleased
+
+### Features
+- Discovery proxy: WebSocket upgrade on `/~/…` routes with bidirectional relay to located backends
+
 ## v26.37
 
 ### Infrastructure
